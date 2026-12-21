@@ -1,0 +1,12 @@
+إليك مسودة الإيميل المحدّثة بعد إضافة المقترحات:
+الموضوع (Objet) : RE: CRD 10 2026
+النص :
+Bonjour,
+Suite à notre analyse concernant l'arrêt répété du module de calcul des PM à chaque lancement, il apparaît que ce problème est dû à un manque d'informations au niveau de certains contrats.
+Plus précisément, l'erreur survient lors de la récupération du CRD final dans le cadre du scénario n° 3, qui concerne les clients détenant deux contrats ou plus (un contrat souscrit après 2025 et un contrat antérieur à 2025). En effet, les anciens contrats ne disposent pas de l'ensemble des informations requises pour effectuer correctement le calcul.
+Afin de résoudre ce problème, nous proposons l'une des deux solutions suivantes :
+ * Modifier la date de début du contrat concerné.
+ * Générer les primes avant la date d'effet et modifier la date d'effet elle-même.
+Je reste à votre disposition pour tout complément d'information ou pour valider l'option retenue.
+Cordialement,
+Wayoud Bouzeraib
