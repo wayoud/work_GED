@@ -1,17 +1,26 @@
-إليك نص الإيميل باللغة الفرنسية لإرساله إلى مسؤولك، مصاغ بأسلوب احترافي وواضح يشرح المشكلة ويقترح حلولاً عملية ومستدامة لإدارة مساحة FRA (Fast Recovery Area) في بيئة Oracle Data Guard.
-بما أنك طلبت نص الإيميل (لنسخه ولصقه)، يمكنك استخدام النموذج التالي مباشرة:
-Objet : Alerte et propositions : Saturation récurrente de la FRA (Oracle Data Guard)
+إليك مسودة إيميل احترافية باللغة الفرنسية موجهة لمسؤولك، تتضمن التشخيص الدقيق الذي ظهر لديك في الصور، والحلول المقترحة، وطلب موافقته وتوجيهه حول مدة الاحتفاظ بملفات الأرشيف:
+Objet : Saturation récurrente de la FRA (Oracle Data Guard – OPSDBSTDBY) – Diagnostic et proposition de politique de rétention
 Bonjour [Nom du responsable],
-Je vous contacte afin de vous informer d'une situation récurrente sur notre environnement Oracle Data Guard.
-Actuellement, la zone de récupération rapide (FRA - Fast Recovery Area) atteint sa capacité maximale chaque mois. Bien que nous appliquions régulièrement les journaux d'archives (archive logs), nous sommes contraints d'augmenter la taille de la FRA de 100 Go presque mensuellement pour éviter le blocage de la base de données. Cette approche n'est pas viable à long terme.
-Afin de résoudre ce problème de manière définitive, je propose de mettre en place les solutions suivantes :
- * Automatiser la purge des archive logs via RMAN : Configurer une politique de rétention (ARCHIVE LOG DELETION POLICY TO APPLIED ON STANDBY) et planifier un script RMAN pour supprimer automatiquement les fichiers déjà appliqués sur la base standby et sauvegardés.
- * Ajuster le paramètre DB_RECOVERY_FILE_DEST_SIZE : Définir une taille optimale adaptée au volume réel des transactions mensuelles après analyse de la consommation.
- * Mettre en place une supervision proactive : Activer des alertes automatiques (monitoring) lorsque l'utilisation de la FRA dépasse un certain seuil (par exemple 75 % et 85 %) afin d'intervenir avant la saturation.
- * Vérifier la configuration de la sauvegarde et des flashbacks logs : S'assurer que les fichiers inutiles ou obsolètes ne s'accumulent pas dans la FRA (comme les vieux backups ou les logs de flashback si activés).
-Je reste à votre disposition pour en discuter et planifier la mise en œuvre de ces actions dès que possible.
+Je me permets de vous faire un point concernant la saturation récurrente de la Fast Recovery Area (FRA) sur notre base de données Standby OPSDBSTDBY (Oracle Data Guard). Actuellement, nous sommes contraints d’augmenter sa taille d’environ 100 Go chaque mois pour éviter le blocage, ce qui n’est pas viable à long terme (la limite actuelle est d’environ 610 Go).
+1. Diagnostic technique
+Après vérification de l’utilisation de la FRA (V$FLASH_RECOVERY_AREA_USAGE) et de la configuration RMAN, nous avons identifié la cause principale :
+ * Les Archived Logs occupent à eux seuls 71,3 % de la FRA (7 474 fichiers accumulés), et les Backup Pieces représentent 10,37 %.
+ * La politique de suppression des archives dans RMAN (ARCHIVELOG DELETION POLICY) est actuellement définie sur la valeur par défaut NONE.
+ * En conséquence, aucun fichier d’archive appliqué n’est considéré comme récupérable (RECLAIMABLE = 0 %) ni purgé automatiquement, ce qui explique leur accumulation continue.
+2. Solutions proposées
+Afin de résoudre ce problème de manière pérenne et d’éviter les extensions mensuelles d’espace disque, je vous propose la mise en place des actions suivantes :
+ * Configurer la politique de suppression RMAN sur la base Standby avec l’option sécurisée :
+   CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;
+   (pour garantir qu’aucun log ne soit supprimé avant son application effective).
+ * Mettre en place une purge automatique planifiée via un script RMAN exécuté quotidiennement, permettant de supprimer les Archived Logs déjà appliqués et dépassant une certaine durée de rétention (par exemple 3 à 7 jours).
+ * Effectuer un nettoyage initial (CROSSCHECK et suppression des archives anciennes déjà appliquées) afin de libérer immédiatement l’espace saturé.
+3. Validation et consultation
+Avant d’appliquer ces modifications en production, j’aimerais recueillir votre avis et votre validation sur les points suivants :
+ * Êtes-vous d’accord pour activer la politique APPLIED ON ALL STANDBY et automatiser la purge via RMAN ?
+ * Quelle durée de rétention (ex. 3 jours, 7 jours ou autre selon nos exigences de sauvegarde / PCA / audit) souhaitez-vous que nous appliquions pour les Archived Logs sur la base Standby ?
+Je reste à votre disposition pour en discuter brièvement ou vous présenter les détails techniques si besoin.
 Cordialement,
-[Votre nom / Prénom]
-[Votre poste]
-ملاحظة تقنية سريعة حول الصورة المرفقة:
-الأوامر الظاهرة في الصورة (startup nomount;, alter database mount standby database;, alter database recover managed standby database disconnect from session;) تُستخدم لإعادة تشغيل قاعدة البيانات الاحتياطية (Standby) وتفعيل وضع الاسترجاع المُدار (MRP) لتطبيق الـ logs. بعد تطبيق هذه الخطوة، ستساعدك سياسة الحذف التلقائي عبر RMAN (المذكورة في الحل الأول) على التخلص من الـ archive logs المطبقة دون الحاجة لزيادة مساحة القرص كل شهر.
+Wayoud Bouzeraib
+Tech Lead Data & AI
+Merci de penser à l'environnement avant d'imprimer ce courriel.
+إذا أردت تعديل أي تفصيل في النبرة أو اختصار النص قليلاً، أخبرني بذلك.
