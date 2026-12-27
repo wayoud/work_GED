@@ -1,0 +1,97 @@
+D'après les réponses de Mehdi Haroun par e-mail, il approuve le principe (politique APPLIED ON ALL STANDBY avec purge quotidienne et rétention de 7 jours pour les archives, 30 jours pour les trace, et 1 an pour les incident et alert), mais demande de ne rien purger avant d'avoir effectué et transmis 4 vérifications.
+Voici les étapes détaillées avec les commandes (CMD, SQL, RMAN et ADRCI) dans l'ordre exact :
+Phase 1 : Vérifications obligatoires avant toute purge (à envoyer à Mehdi)
+Ouvrez l'invite de commandes (CMD) en tant qu'administrateur sur le serveur Standby (opsdbstdby), puis connectez-vous à la base de données :
+set ORACLE_SID=opsdb
+sqlplus / as sysdba
+
+1. Vérifier l'état de Data Guard (absence de retard et de journaux non appliqués)
+-- État et rôle de la base
+SELECT open_mode, database_role, protection_mode FROM v$database;
+
+-- Vérifier qu'il n'y a pas de retard (transport lag / apply lag)
+SELECT name, value, time_computed FROM v$dataguard_stats;
+
+-- Vérifier l'absence de trou (gap) dans les archives
+SELECT * FROM v$archive_gap;
+
+-- Vérifier le processus MRP0 (doit être en APPLYING_LOG)
+SELECT process, status, thread#, sequence#, block# FROM v$managed_standby;
+
+2. Vérifier Flashback Database et les points de restauration garantis (GRP)
+-- Vérifier si Flashback est activé
+SELECT flashback_on FROM v$database;
+
+-- Vérifier s'il existe des points de restauration garantis empêchant la purge
+SELECT name, scn, time, guarantee_flashback_database FROM v$restore_point;
+
+3. Identifier la cause des traces volumineuses (pr00, tt00, tt01)
+-- Vérifier le paramètre log_archive_trace (s'il n'est pas à 0, il génère beaucoup de traces)
+SHOW PARAMETER log_archive_trace;
+
+Pour lister les derniers fichiers pr00, tt00 et tt01 dans CMD :
+dir /o-d O:\APP\ORACLE\PRODUCT\19.3.0\DBHOME_1\diag\rdbms\opsdbstdby\opsdb\trace\*pr00*.trc
+dir /o-d O:\APP\ORACLE\PRODUCT\19.3.0\DBHOME_1\diag\rdbms\opsdbstdby\opsdb\trace\*tt0*.trc
+
+Puis affichez les 30 dernières lignes du fichier le plus récent via PowerShell :
+Get-Content "O:\...\opsdb_pr00_XXXX.trc" -Tail 30
+
+4. Extraire la liste des incidents via ADRCI (demandé par Mehdi avant toute purge)
+Dans CMD :
+adrci
+
+Dans l'invite adrci> :
+show homes
+set home diag/rdbms/opsdbstdby/opsdb
+show incident
+
+(Copiez le résultat ou enregistrez-le dans un fichier texte pour le lui envoyer, sans rien supprimer pour le moment).
+Phase 2 : Configuration et purge via RMAN (après validation de Mehdi)
+Ouvrez RMAN dans CMD :
+set ORACLE_SID=opsdb
+rman target /
+
+ * Activer la politique de suppression sécurisée :
+CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;
+
+ * Effectuer un crosscheck des journaux d'archive :
+CROSSCHECK ARCHIVELOG ALL;
+
+ * Purger par paliers (comme demandé par Mehdi) en contrôlant Data Guard à chaque étape :
+   1er palier (archives appliquées de plus de 30 jours, par exemple) :
+   DELETE NOPROMPT ARCHIVELOG ALL COMPLETED BEFORE 'SYSDATE-30';
+
+   (Vérifiez ensuite l'espace libre dans la FRA et l'état de Data Guard dans SQL*Plus)
+   Paliers suivants (plus de 14 jours, puis 7 jours) :
+   DELETE NOPROMPT ARCHIVELOG ALL COMPLETED BEFORE 'SYSDATE-14';
+DELETE NOPROMPT ARCHIVELOG ALL COMPLETED BEFORE 'SYSDATE-7';
+
+ * Contrôler l'utilisation de la FRA après chaque palier (dans SQL*Plus) :
+SELECT * FROM v$flash_recovery_area_usage;
+
+Phase 3 : Configuration de la rétention et purge via ADRCI (après envoi de show incident et diagnostic de pr00/tt00/tt01)
+Durées demandées converties en minutes :
+ * 30 jours pour trace = 30 \times 24 \times 60 = \mathbf{43200} minutes (SHORTP_POLICY).
+ * 1 an (365 jours) pour incident et alert = 365 \times 24 \times 60 = \mathbf{525600} minutes (LONGP_POLICY).
+Ouvrez adrci dans CMD :
+adrci
+
+set home diag/rdbms/opsdbstdby/opsdb
+
+-- 1. Définir la politique de rétention automatique
+set control (SHORTP_POLICY = 43200)
+set control (LONGP_POLICY = 525600)
+
+-- 2. Lancer la purge selon les durées demandées (uniquement après accord de Mehdi)
+purge -age 43200 -type TRACE
+purge -age 525600 -type INCIDENT
+purge -age 525600 -type ALERT
+
+> Remarque : L'utilisation d'adrci protège automatiquement les fichiers essentiels comme alert_opsdb.log et drcopsdb.log contre toute suppression accidentelle, conformément à la demande de Mehdi.
+> 
+Phase 4 : Vérification sur le serveur Primaire
+Dans son second e-mail, Mehdi demande également : « Pouvez-vous m'indiquer si le primaire est dans le même cas ? ».
+Il est donc recommandé d'exécuter les mêmes commandes de contrôle (en lecture seule, sans aucune suppression) sur le Primaire :
+ * SELECT * FROM v$flash_recovery_area_usage;
+ * SHOW PARAMETER log_archive_trace;
+ * adrci puis show incident
