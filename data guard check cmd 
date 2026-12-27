@@ -95,3 +95,36 @@ Il est donc recommandé d'exécuter les mêmes commandes de contrôle (en lectur
  * SELECT * FROM v$flash_recovery_area_usage;
  * SHOW PARAMETER log_archive_trace;
  * adrci puis show incident
+
+
+
+
+##########################################
+
+
+إليك البريد الإلكتروني الكامل باللغة الفرنسية، بعد دمج نقطة Flashback Database بشكل احترافي ومتكامل مع بقية التحققات، ليكون جاهزاً للإرسال إلى مهدي:
+Objet : RE : Saturation récurrente de la FRA (Oracle Data Guard – ODS) – Éléments de vérification
+Bonjour Mehdi,
+Merci pour votre retour et votre validation sur le principe de la politique APPLIED ON ALL STANDBY avec une purge quotidienne RMAN (rétention de 7 jours). Comme demandé, aucune purge n'a été lancée pour le moment.
+Voici les éléments de vérification demandés sur la base Standby (opsdbstdby) :
+1. État de Data Guard
+ * Statut de la réplication : Aucun retard ni journal non appliqué (v$archive_gap vide et MRP0 actif en APPLYING_LOG — [à confirmer avec votre capture de v$dataguard_stats]).
+2. Flashback Database et points de restauration garantis
+ * FLASHBACK_ON : NO (la fonctionnalité Flashback Database est actuellement désactivée).
+ * v$restore_point : 0 ligne (aucun point de restauration garanti n'est configuré et ne bloque la libération d'espace).
+ * Recommandation : L'activation de Flashback Database n'est pas recommandée dans l'immédiat, car elle génère des Flashback Logs supplémentaires qui exercent une forte pression sur l'espace de stockage de la FRA (déjà sujette à saturation). Bien qu'elle facilite le Reinstate rapide après un Failover ou les tests en mode Snapshot Standby, il est préférable de la laisser désactivée tant que la taille de la FRA et la politique de purge ne sont pas totalement stabilisées.
+3. Cause des traces très volumineuses (pr00, tt00, tt01)
+ * La cause a été identifiée : le paramètre log_archive_trace est actuellement positionné à 8191 (niveau de traçage maximal pour le transport et l'application des journaux).
+ * Cela génère des fichiers .trc très volumineux en quelques jours :
+   * Fichiers pr00 : 15,6 Go (9 fichiers, dont un de 10,1 Go et un de 4,26 Go).
+   * Fichiers tt00 / tt01 / tt02 : 9,26 Go (16 fichiers, dont deux de ~4 Go chacun).
+   * Total cumulé pour ces seules traces : ~25 Go.
+ * Action corrective proposée : Remettre log_archive_trace à 0 (ALTER SYSTEM SET log_archive_trace = 0 SCOPE=BOTH;) — changement dynamique sans redémarrage — afin d'arrêter immédiatement la saturation du disque O: (où il reste actuellement ~97,6 Go libres), tout en conservant les alertes et incidents critiques dans alert_opsdb.log et drcopsdb.log.
+4. Purge des répertoires de diagnostic (adrci) et état du Primaire
+ * La rétention sera bien configurée via adrci (sans passer par l'explorateur Windows) selon vos consignes : 30 jours pour trace (SHORTP_POLICY = 43200) et 1 an pour incident et alert (LONGP_POLICY = 525600).
+ * Je vous transmets ci-joint / ci-dessous le résultat de la commande adrci : show incident.
+ * Concernant le serveur Primaire : Je vérifie actuellement si le paramètre log_archive_trace y est également à 8191 ainsi que l'état de la FRA, et je vous tiens informé dès que j'ai le retour.
+Dès votre feu vert, je procéderai à la remise à 0 de log_archive_trace, puis aux purges par paliers via RMAN et ADRCI en contrôlant Data Guard à chaque étape.
+Cordialement,
+Wayoud
+
