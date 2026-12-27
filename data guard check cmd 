@@ -128,3 +128,23 @@ Dès votre feu vert, je procéderai à la remise à 0 de log_archive_trace, puis
 Cordialement,
 Wayoud
 
+
+
+#########################
+
+
+النتيجتان تطمئنان من حيث عدم وجود فجوة أرشيف، لكنهما توضحان سبب التأخر الذي ظهر في v$dataguard_stats:
+ * v$archive_gap: فارغة (0 صفوف — لا توجد فجوة مفقودة).
+ * v$managed_standby: عملية MRP0 في حالة WAIT_FOR_LOG على THREAD# 1, SEQUENCE# 1140، بينما RFS متوقف على IDLE عند 1140 (أي أنه لا يطبق سجلات حالياً، بل ينتظر وصول/توفر السجل التالي، وهو ما يفسر بقاء الـ transport/apply lag عند 09:43:42 في لقطة 16:45).
+ماذا يجب أن ترد على مهدي؟
+أخبره بوضوح وشفافية: لا يوجد archive gap، لكن التأخر (+00 09:43:42) ما زال قائماً لأن MRP0 في وضع WAIT_FOR_LOG (بانتظار السجل 1140)، وبالتالي لا يمكن تأكيد غياب أي شذوذ بالكامل ولا البدء بالـ snapshot أو الحذف قبل التحقق من سبب عدم وصول/تطبيق السجل التالي.
+صياغة جاهزة بالفرنسية للإرسال إلى مهدي
+> Bonjour Mehdi,
+> Suite aux contrôles complémentaires sur la Standby :
+>  * v$archive_gap : aucun trou d'archive détecté (0 ligne).
+>  * v$managed_standby : MRP0 est en état WAIT_FOR_LOG (thread 1, séquence 1140), sans application active en cours.
+> Le constat de retard (transport lag / apply lag de +00 09:43:42 à 16h45) reste donc à expliquer : je ne peux pas confirmer l'absence d'anomalie à ce stade. Je vérifie l'alert.log / drc et l'expédition côté Primaire avant toute action liée au changement CHG153620 ou à la purge.
+> Cordialement,
+> Wayoud
+> 
+
