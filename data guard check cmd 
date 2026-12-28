@@ -148,3 +148,21 @@ Wayoud
 > Wayoud
 > 
 
+
+÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷
+
+
+إليك الرد بالفرنسية بعد إضافة طلب أخذ الـ snapshot للخادمين 110 و610 وتحديد موعد تنفيذ الحل في نهاية اليوم بعد انتهاء ساعات العمل:
+> Bonjour Mehdi,
+> Je confirme l'absence totale d'anomalie sur Data Guard : les deux bases sont parfaitement synchronisées.
+> Voici les preuves relevées à 10h06 ce 28/12/2026 :
+>  * Primaire (v$log) : la séquence active (CURRENT) est la 1142 (démarrée le 28/12/26).
+>  * Primaire (v$archived_log) : la dernière séquence archivée est la 1141 (du 27/12/26).
+>  * Standby (v$managed_standby) : la séquence 1141 est intégralement appliquée ; RFS et MRP0 (WAIT_FOR_LOG) sont déjà positionnés sur la séquence 1142 (bloc 92210), en attente de la bascule de journal côté Primaire.
+> Le lag observé précédemment était donc uniquement dû à la faible activité (pas de log switch sur le Primaire), et non à un blocage ou un retard de réplication.
+> Suite à ton approbation du CHG153620, nous prévoyons d'appliquer la solution en fin de journée, après les heures de travail. Pour cela, pourrais-tu s'il te plaît procéder uniquement à la création du snapshot pour les serveurs 110 et 610 d'ici là ?
+> Cordialement,
+> Wayoud
+> 
+
+
