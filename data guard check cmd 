@@ -166,3 +166,111 @@ Wayoud
 > 
 
 
+
+$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$
+
+
+إليك دليل التنفيذ التفصيلي (خطوة بخطوة) بالترتيب الصحيح والآمن لتطبيقه الآن على خادم opsdbstdby (Standby)، من لحظة البدء وحتى إغلاق التغيير CHG153620.
+المرحلة 1: التحقق المسبق (قبل لمس أي ملف)
+ * تأكد من جاهزية الـ Snapshots: لا تبدأ أي تعديل قبل أن يؤكد لك مهدي أخذ Snapshot للخادمين 110 و610.
+ * افتح SQL*Plus (أو SQL Developer بصلاحية SYSDBA) على الـ Standby (opsdbstdby) وسجّل الحالة الحالية:
+   -- حالة المزامنة والتأخر
+SELECT name, value, time_computed FROM v$dataguard_stats;
+SELECT process, status, thread#, sequence#, block# FROM v$managed_standby;
+SELECT * FROM v$archive_gap;
+
+-- حالة المساحة في الـ FRA
+SELECT name, ROUND(space_limit/1024/1024/1024, 2) AS limit_gb,
+       ROUND(space_used/1024/1024/1024, 2) AS used_gb,
+       ROUND(space_reclaimable/1024/1024/1024, 2) AS reclaimable_gb
+FROM v$recovery_file_dest;
+
+   (التقط صورة لهذه النتائج كمرجع "قبل التنفيذ").
+ * سجّل المساحة الحرة على القرص O: من متصفح ملفات Windows أو عبر CMD:
+   wmic logicaldisk where "DeviceID='O:'" get DeviceID,FreeSpace,Size
+
+المرحلة 2: إيقاف نزيف المساحة فوراً (log_archive_trace = 0)
+في نفس جلسة SQL*Plus على الـ Standby (opsdbstdby):
+-- 1. تغيير المعامل ديناميكياً بدون إعادة تشغيل
+ALTER SYSTEM SET log_archive_trace = 0 SCOPE=BOTH;
+
+-- 2. التأكد من التغيير
+SHOW PARAMETER log_archive_trace;
+
+ * التحقق: يجب أن تكون القيمة 0. هذا يوقف فوراً توليد ملفات .trc الضخمة (pr00 وtt0*).
+المرحلة 3: ضبط سياسات الاحتفاظ وتنظيف ملفات التشخيص عبر ADRCI
+افتح موجه الأوامر (CMD) كمسؤول (Run as Administrator) على الـ Standby (opsdbstdby):
+adrci
+
+ثم نفّذ الأوامر التالية بالترتيب:
+-- 1. تحديد مسار قاعدة البيانات Standby الصحيح (وليس opsdb)
+set home diag\rdbms\opsdbstdby\opsdb
+
+-- 2. ضبط سياسات الاحتفاظ المتفق عليها مع مهدي
+set control (SHORTP_POLICY = 43200)
+set control (LONGP_POLICY = 525600)
+
+-- 3. التأكد من تطبيق السياسات
+show control
+
+-- 4. تنفيذ التنظيف الفعلي (ملفات trace الأقدم من 30 يوماً، وincident/alert الأقدم من سنة)
+purge -age 43200 -type TRACE
+purge -age 525600 -type INCIDENT
+purge -age 525600 -type ALERT
+
+-- 5. الخروج من ADRCI
+exit
+
+ * ملاحظة: حادث 192138 (ORA-221) بتاريخ 2026-04-29 لن يُحذف لأنه أقدم بحوالي 8 أشهر فقط (ضمن سياسة السنة الواحدة).
+ * التحقق: افحص المساحة الحرة على القرص O: الآن؛ يفترض أن تلاحظ استرجاع مساحة كبيرة من ملفات trace.
+المرحلة 4: حذف الأرشيف المتراكم تدريجياً عبر RMAN
+ * افحص نطاق الأرشيفات المطبّقة أولاً في SQL*Plus:
+   SELECT MIN(sequence#) AS min_seq, MAX(sequence#) AS max_seq,
+       MIN(first_time) AS oldest_date, MAX(first_time) AS newest_date,
+       COUNT(*) AS total_logs
+FROM v$archived_log
+WHERE deleted = 'NO' AND applied = 'YES';
+
+ * افتح RMAN من موجه الأوامر (CMD):
+   rman target /
+
+ * تحقق من سياسة الحذف (واضبطها إن لم تكن مفعّلة):
+   SHOW ARCHIVELOG DELETION POLICY;
+
+   إذا لم تظهر APPLIED ON ALL STANDBY، شغّل:
+   CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;
+
+ * نفّذ الحذف على دفعات تدريجية (من الأقدم إلى SYSDATE-7):
+   -- الدفعة 1: الأقدم من 60 يوماً (معاينة ثم حذف)
+LIST ARCHIVELOG UNTIL TIME 'SYSDATE-60';
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-60';
+
+-- الدفعة 2: الأقدم من 30 يوماً
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-30';
+
+-- الدفعة 3: الأقدم من 15 يوماً
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-15';
+
+-- الدفعة الأخيرة: الوصول إلى الهدف (7 أيام)
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-7';
+
+   (إذا ظهر تحذير RMAN-08137، فهذا يعني أن السجل محمي لأنه لم يُطبّق بعد — لا تستخدم FORCE).
+ * مزامنة فهرس RMAN بعد الانتهاء:
+   CROSSCHECK ARCHIVELOG ALL;
+DELETE NOPROMPT EXPIRED ARCHIVELOG ALL;
+exit
+
+المرحلة 5: التحقق النهائي وإغلاق التغيير (CHG153620)
+ * في SQL*Plus على الـ Standby، تأكد أن كل شيء مستقر:
+   SELECT * FROM v$archive_gap;
+SELECT process, status, thread#, sequence#, block# FROM v$managed_standby;
+SELECT name, value, time_computed FROM v$dataguard_stats;
+SELECT name, ROUND(space_limit/1024/1024/1024, 2) AS limit_gb,
+       ROUND(space_used/1024/1024/1024, 2) AS used_gb
+FROM v$recovery_file_dest;
+
+   (التقط صورة لهذه النتائج كمرجع "بعد التنفيذ").
+ * افحص المساحة الحرة النهائية على القرص O:.
+ * ارفع صور "بعد التنفيذ" داخل تذكرة CHG153620 وأرسل لمهدي تأكيداً بانتهاء التدخل بنجاح وكمية المساحة التي تم استرجاعها، مع التأكيد أن log_archive_trace = 0 وFLASHBACK_ON = NO وحالة Data Guard سليمة.
+
+
