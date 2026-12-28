@@ -276,7 +276,18 @@ FROM v$recovery_file_dest;
 
 ××××××××××××××××××
 
-لقد قمت بصياغة هذا لك.
+إليك نص الإيميل بالفرنسية جاهزاً للنسخ والإرسال:
+Objet : RE: Purge des répertoires de diagnostic Oracle (trace, incident, alert) – standby opsdb
+> Bonjour Mehdi,
+> Je vous confirme que l'intervention prévue dans le cadre du changement CHG153620 sur la base standby opsdbstdby a été menée à bien ce soir :
+>  * Le paramètre log_archive_trace a été remis à 0 afin d'arrêter la génération excessive de traces.
+>  * Les politiques de rétention ADRCI ont été configurées et la purge des fichiers de diagnostic a été effectuée.
+>  * La politique de suppression RMAN (APPLIED ON ALL STANDBY) a été activée et la purge progressive des journaux d'archives (jusqu'à SYSDATE-7) a été réalisée.
+> Demain, je vous transmettrai et joindrai au change un rapport détaillé regroupant l'ensemble des modifications effectuées, l'espace récupéré ainsi que les différentes vérifications réalisées.
+> Cordialement,
+> Wayoud
+> 
+
 
 
 
