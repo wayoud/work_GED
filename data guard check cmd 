@@ -1,293 +1,111 @@
-D'après les réponses de Mehdi Haroun par e-mail, il approuve le principe (politique APPLIED ON ALL STANDBY avec purge quotidienne et rétention de 7 jours pour les archives, 30 jours pour les trace, et 1 an pour les incident et alert), mais demande de ne rien purger avant d'avoir effectué et transmis 4 vérifications.
-Voici les étapes détaillées avec les commandes (CMD, SQL, RMAN et ADRCI) dans l'ordre exact :
-Phase 1 : Vérifications obligatoires avant toute purge (à envoyer à Mehdi)
-Ouvrez l'invite de commandes (CMD) en tant qu'administrateur sur le serveur Standby (opsdbstdby), puis connectez-vous à la base de données :
-set ORACLE_SID=opsdb
-sqlplus / as sysdba
-
-1. Vérifier l'état de Data Guard (absence de retard et de journaux non appliqués)
--- État et rôle de la base
-SELECT open_mode, database_role, protection_mode FROM v$database;
-
--- Vérifier qu'il n'y a pas de retard (transport lag / apply lag)
-SELECT name, value, time_computed FROM v$dataguard_stats;
-
--- Vérifier l'absence de trou (gap) dans les archives
-SELECT * FROM v$archive_gap;
-
--- Vérifier le processus MRP0 (doit être en APPLYING_LOG)
-SELECT process, status, thread#, sequence#, block# FROM v$managed_standby;
-
-2. Vérifier Flashback Database et les points de restauration garantis (GRP)
--- Vérifier si Flashback est activé
-SELECT flashback_on FROM v$database;
-
--- Vérifier s'il existe des points de restauration garantis empêchant la purge
-SELECT name, scn, time, guarantee_flashback_database FROM v$restore_point;
-
-3. Identifier la cause des traces volumineuses (pr00, tt00, tt01)
--- Vérifier le paramètre log_archive_trace (s'il n'est pas à 0, il génère beaucoup de traces)
-SHOW PARAMETER log_archive_trace;
-
-Pour lister les derniers fichiers pr00, tt00 et tt01 dans CMD :
-dir /o-d O:\APP\ORACLE\PRODUCT\19.3.0\DBHOME_1\diag\rdbms\opsdbstdby\opsdb\trace\*pr00*.trc
-dir /o-d O:\APP\ORACLE\PRODUCT\19.3.0\DBHOME_1\diag\rdbms\opsdbstdby\opsdb\trace\*tt0*.trc
-
-Puis affichez les 30 dernières lignes du fichier le plus récent via PowerShell :
-Get-Content "O:\...\opsdb_pr00_XXXX.trc" -Tail 30
-
-4. Extraire la liste des incidents via ADRCI (demandé par Mehdi avant toute purge)
-Dans CMD :
-adrci
-
-Dans l'invite adrci> :
-show homes
-set home diag/rdbms/opsdbstdby/opsdb
-show incident
-
-(Copiez le résultat ou enregistrez-le dans un fichier texte pour le lui envoyer, sans rien supprimer pour le moment).
-Phase 2 : Configuration et purge via RMAN (après validation de Mehdi)
-Ouvrez RMAN dans CMD :
-set ORACLE_SID=opsdb
-rman target /
-
- * Activer la politique de suppression sécurisée :
-CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;
-
- * Effectuer un crosscheck des journaux d'archive :
-CROSSCHECK ARCHIVELOG ALL;
-
- * Purger par paliers (comme demandé par Mehdi) en contrôlant Data Guard à chaque étape :
-   1er palier (archives appliquées de plus de 30 jours, par exemple) :
-   DELETE NOPROMPT ARCHIVELOG ALL COMPLETED BEFORE 'SYSDATE-30';
-
-   (Vérifiez ensuite l'espace libre dans la FRA et l'état de Data Guard dans SQL*Plus)
-   Paliers suivants (plus de 14 jours, puis 7 jours) :
-   DELETE NOPROMPT ARCHIVELOG ALL COMPLETED BEFORE 'SYSDATE-14';
-DELETE NOPROMPT ARCHIVELOG ALL COMPLETED BEFORE 'SYSDATE-7';
-
- * Contrôler l'utilisation de la FRA après chaque palier (dans SQL*Plus) :
-SELECT * FROM v$flash_recovery_area_usage;
-
-Phase 3 : Configuration de la rétention et purge via ADRCI (après envoi de show incident et diagnostic de pr00/tt00/tt01)
-Durées demandées converties en minutes :
- * 30 jours pour trace = 30 \times 24 \times 60 = \mathbf{43200} minutes (SHORTP_POLICY).
- * 1 an (365 jours) pour incident et alert = 365 \times 24 \times 60 = \mathbf{525600} minutes (LONGP_POLICY).
-Ouvrez adrci dans CMD :
-adrci
-
-set home diag/rdbms/opsdbstdby/opsdb
-
--- 1. Définir la politique de rétention automatique
-set control (SHORTP_POLICY = 43200)
-set control (LONGP_POLICY = 525600)
-
--- 2. Lancer la purge selon les durées demandées (uniquement après accord de Mehdi)
-purge -age 43200 -type TRACE
-purge -age 525600 -type INCIDENT
-purge -age 525600 -type ALERT
-
-> Remarque : L'utilisation d'adrci protège automatiquement les fichiers essentiels comme alert_opsdb.log et drcopsdb.log contre toute suppression accidentelle, conformément à la demande de Mehdi.
-> 
-Phase 4 : Vérification sur le serveur Primaire
-Dans son second e-mail, Mehdi demande également : « Pouvez-vous m'indiquer si le primaire est dans le même cas ? ».
-Il est donc recommandé d'exécuter les mêmes commandes de contrôle (en lecture seule, sans aucune suppression) sur le Primaire :
- * SELECT * FROM v$flash_recovery_area_usage;
- * SHOW PARAMETER log_archive_trace;
- * adrci puis show incident
-
-
-
-
-##########################################
-
-
-إليك البريد الإلكتروني الكامل باللغة الفرنسية، بعد دمج نقطة Flashback Database بشكل احترافي ومتكامل مع بقية التحققات، ليكون جاهزاً للإرسال إلى مهدي:
-Objet : RE : Saturation récurrente de la FRA (Oracle Data Guard – ODS) – Éléments de vérification
-Bonjour Mehdi,
-Merci pour votre retour et votre validation sur le principe de la politique APPLIED ON ALL STANDBY avec une purge quotidienne RMAN (rétention de 7 jours). Comme demandé, aucune purge n'a été lancée pour le moment.
-Voici les éléments de vérification demandés sur la base Standby (opsdbstdby) :
-1. État de Data Guard
- * Statut de la réplication : Aucun retard ni journal non appliqué (v$archive_gap vide et MRP0 actif en APPLYING_LOG — [à confirmer avec votre capture de v$dataguard_stats]).
-2. Flashback Database et points de restauration garantis
- * FLASHBACK_ON : NO (la fonctionnalité Flashback Database est actuellement désactivée).
- * v$restore_point : 0 ligne (aucun point de restauration garanti n'est configuré et ne bloque la libération d'espace).
- * Recommandation : L'activation de Flashback Database n'est pas recommandée dans l'immédiat, car elle génère des Flashback Logs supplémentaires qui exercent une forte pression sur l'espace de stockage de la FRA (déjà sujette à saturation). Bien qu'elle facilite le Reinstate rapide après un Failover ou les tests en mode Snapshot Standby, il est préférable de la laisser désactivée tant que la taille de la FRA et la politique de purge ne sont pas totalement stabilisées.
-3. Cause des traces très volumineuses (pr00, tt00, tt01)
- * La cause a été identifiée : le paramètre log_archive_trace est actuellement positionné à 8191 (niveau de traçage maximal pour le transport et l'application des journaux).
- * Cela génère des fichiers .trc très volumineux en quelques jours :
-   * Fichiers pr00 : 15,6 Go (9 fichiers, dont un de 10,1 Go et un de 4,26 Go).
-   * Fichiers tt00 / tt01 / tt02 : 9,26 Go (16 fichiers, dont deux de ~4 Go chacun).
-   * Total cumulé pour ces seules traces : ~25 Go.
- * Action corrective proposée : Remettre log_archive_trace à 0 (ALTER SYSTEM SET log_archive_trace = 0 SCOPE=BOTH;) — changement dynamique sans redémarrage — afin d'arrêter immédiatement la saturation du disque O: (où il reste actuellement ~97,6 Go libres), tout en conservant les alertes et incidents critiques dans alert_opsdb.log et drcopsdb.log.
-4. Purge des répertoires de diagnostic (adrci) et état du Primaire
- * La rétention sera bien configurée via adrci (sans passer par l'explorateur Windows) selon vos consignes : 30 jours pour trace (SHORTP_POLICY = 43200) et 1 an pour incident et alert (LONGP_POLICY = 525600).
- * Je vous transmets ci-joint / ci-dessous le résultat de la commande adrci : show incident.
- * Concernant le serveur Primaire : Je vérifie actuellement si le paramètre log_archive_trace y est également à 8191 ainsi que l'état de la FRA, et je vous tiens informé dès que j'ai le retour.
-Dès votre feu vert, je procéderai à la remise à 0 de log_archive_trace, puis aux purges par paliers via RMAN et ADRCI en contrôlant Data Guard à chaque étape.
-Cordialement,
-Wayoud
-
-
-
-#########################
-
-
-النتيجتان تطمئنان من حيث عدم وجود فجوة أرشيف، لكنهما توضحان سبب التأخر الذي ظهر في v$dataguard_stats:
- * v$archive_gap: فارغة (0 صفوف — لا توجد فجوة مفقودة).
- * v$managed_standby: عملية MRP0 في حالة WAIT_FOR_LOG على THREAD# 1, SEQUENCE# 1140، بينما RFS متوقف على IDLE عند 1140 (أي أنه لا يطبق سجلات حالياً، بل ينتظر وصول/توفر السجل التالي، وهو ما يفسر بقاء الـ transport/apply lag عند 09:43:42 في لقطة 16:45).
-ماذا يجب أن ترد على مهدي؟
-أخبره بوضوح وشفافية: لا يوجد archive gap، لكن التأخر (+00 09:43:42) ما زال قائماً لأن MRP0 في وضع WAIT_FOR_LOG (بانتظار السجل 1140)، وبالتالي لا يمكن تأكيد غياب أي شذوذ بالكامل ولا البدء بالـ snapshot أو الحذف قبل التحقق من سبب عدم وصول/تطبيق السجل التالي.
-صياغة جاهزة بالفرنسية للإرسال إلى مهدي
-> Bonjour Mehdi,
-> Suite aux contrôles complémentaires sur la Standby :
->  * v$archive_gap : aucun trou d'archive détecté (0 ligne).
->  * v$managed_standby : MRP0 est en état WAIT_FOR_LOG (thread 1, séquence 1140), sans application active en cours.
-> Le constat de retard (transport lag / apply lag de +00 09:43:42 à 16h45) reste donc à expliquer : je ne peux pas confirmer l'absence d'anomalie à ce stade. Je vérifie l'alert.log / drc et l'expédition côté Primaire avant toute action liée au changement CHG153620 ou à la purge.
-> Cordialement,
-> Wayoud
-> 
-
-
-÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷÷
-
-
-إليك الرد بالفرنسية بعد إضافة طلب أخذ الـ snapshot للخادمين 110 و610 وتحديد موعد تنفيذ الحل في نهاية اليوم بعد انتهاء ساعات العمل:
-> Bonjour Mehdi,
-> Je confirme l'absence totale d'anomalie sur Data Guard : les deux bases sont parfaitement synchronisées.
-> Voici les preuves relevées à 10h06 ce 28/12/2026 :
->  * Primaire (v$log) : la séquence active (CURRENT) est la 1142 (démarrée le 28/12/26).
->  * Primaire (v$archived_log) : la dernière séquence archivée est la 1141 (du 27/12/26).
->  * Standby (v$managed_standby) : la séquence 1141 est intégralement appliquée ; RFS et MRP0 (WAIT_FOR_LOG) sont déjà positionnés sur la séquence 1142 (bloc 92210), en attente de la bascule de journal côté Primaire.
-> Le lag observé précédemment était donc uniquement dû à la faible activité (pas de log switch sur le Primaire), et non à un blocage ou un retard de réplication.
-> Suite à ton approbation du CHG153620, nous prévoyons d'appliquer la solution en fin de journée, après les heures de travail. Pour cela, pourrais-tu s'il te plaît procéder uniquement à la création du snapshot pour les serveurs 110 et 610 d'ici là ?
-> Cordialement,
-> Wayoud
-> 
-
-
-
-$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$
-
-
-إليك دليل التنفيذ التفصيلي (خطوة بخطوة) بالترتيب الصحيح والآمن لتطبيقه الآن على خادم opsdbstdby (Standby)، من لحظة البدء وحتى إغلاق التغيير CHG153620.
-المرحلة 1: التحقق المسبق (قبل لمس أي ملف)
- * تأكد من جاهزية الـ Snapshots: لا تبدأ أي تعديل قبل أن يؤكد لك مهدي أخذ Snapshot للخادمين 110 و610.
- * افتح SQL*Plus (أو SQL Developer بصلاحية SYSDBA) على الـ Standby (opsdbstdby) وسجّل الحالة الحالية:
-   -- حالة المزامنة والتأخر
+Documentation Technique — Résolution de la saturation disque sur opsdbstdby (CHG153620)
+| Métadonnée | Valeur |
+|---|---|
+| Référence Change | CHG153620 |
+| Environnement | Oracle Data Guard 19c — Primaire opsdb / Standby opsdbstdby (db_unique_name: OPSDBSTDBY) |
+| Date d'intervention | 28 décembre 2026 (fin de journée / hors heures ouvrées) |
+| Date de rédaction du rapport | 29 décembre 2026 |
+| Auteur | Wayoud Bouzeraib — Tech Lead Data & AI |
+| Parties prenantes | Mehdi Haroun (coordination / snapshots serveurs 110 & 610), Achour Djallal, Fatima Bouguerra |
+1. Contexte et problématique
+1.1 Périmètre et déclenchement
+Une alerte critique de saturation disque a été constatée sur les volumes F: et O: du serveur hébergeant la base de secours opsdbstdby. Afin d'encadrer l'analyse et l'intervention en production/pré-production, Mehdi a ouvert la demande de changement CHG153620 et demandé l'ajout des éléments de diagnostic ainsi que la préparation de snapshots système pour les serveurs 110 et 610 avant l'exécution corrective.
+1.2 Causes racines identifiées
+ * Traçage excessif des archives : le paramètre log_archive_trace était positionné à 8191, générant un volume important de fichiers de trace (de l'ordre de ~25 Go sur les journaux/processus associés).
+ * Accumulation historique d'archivelogs : conservation prolongée de journaux d'archives (incluant l'historique antérieur au RESETLOGS / restauration, où v$archived_log reflétait une plage étendue depuis octobre 2025 jusqu'à MAX_SEQ = 43834 sur l'incarnation précédente, tandis que l'incarnation courante atteignait la séquence 1142 au 2026-12-28 02:00:43).
+ * Absence de politique de suppression RMAN : la configuration RMAN était sur NONE (# default), sans garde-fou explicite APPLIED ON ALL STANDBY.
+ * Rétention ADRCI non bornée / non harmonisée : nécessité d'aligner les politiques SHORTP_POLICY et LONGP_POLICY afin d'éviter l'accumulation indéfinie des répertoires trace, incident et alert.
+2. Vérifications préalables (Avant intervention)
+Avant toute modification, l'équipe a vérifié la cohérence de la réplication Data Guard, l'espace disponible sur F: et O:, l'état du Fast Recovery Area (FRA) et la disponibilité des snapshots 110 et 610.
+2.1 Commandes de vérification exécutées
+-- 1. Synchronisation, lag et éventuels trous d'archives
 SELECT name, value, time_computed FROM v$dataguard_stats;
 SELECT process, status, thread#, sequence#, block# FROM v$managed_standby;
 SELECT * FROM v$archive_gap;
 
--- حالة المساحة في الـ FRA
-SELECT name, ROUND(space_limit/1024/1024/1024, 2) AS limit_gb,
+-- 2. État des journaux en ligne et archivés (côté Primaire / référence)
+SELECT group#, sequence#, status, first_time FROM v$log;
+SELECT MAX(sequence#) AS last_archived_seq, MAX(first_time) AS last_archived_time FROM v$archived_log;
+
+-- 3. Occupation du FRA
+SELECT name,
+       ROUND(space_limit/1024/1024/1024, 2) AS limit_gb,
        ROUND(space_used/1024/1024/1024, 2) AS used_gb,
        ROUND(space_reclaimable/1024/1024/1024, 2) AS reclaimable_gb
 FROM v$recovery_file_dest;
 
-   (التقط صورة لهذه النتائج كمرجع "قبل التنفيذ").
- * سجّل المساحة الحرة على القرص O: من متصفح ملفات Windows أو عبر CMD:
-   wmic logicaldisk where "DeviceID='O:'" get DeviceID,FreeSpace,Size
-
-المرحلة 2: إيقاف نزيف المساحة فوراً (log_archive_trace = 0)
-في نفس جلسة SQL*Plus على الـ Standby (opsdbstdby):
--- 1. تغيير المعامل ديناميكياً بدون إعادة تشغيل
-ALTER SYSTEM SET log_archive_trace = 0 SCOPE=BOTH;
-
--- 2. التأكد من التغيير
+-- 4. Paramètres de traçage et protection retour arrière
 SHOW PARAMETER log_archive_trace;
+SELECT flashback_on FROM v$database;
+SELECT * FROM v$restore_point;
 
- * التحقق: يجب أن تكون القيمة 0. هذا يوقف فوراً توليد ملفات .trc الضخمة (pr00 وtt0*).
-المرحلة 3: ضبط سياسات الاحتفاظ وتنظيف ملفات التشخيص عبر ADRCI
-افتح موجه الأوامر (CMD) كمسؤول (Run as Administrator) على الـ Standby (opsdbstdby):
-adrci
-
-ثم نفّذ الأوامر التالية بالترتيب:
--- 1. تحديد مسار قاعدة البيانات Standby الصحيح (وليس opsdb)
-set home diag\rdbms\opsdbstdby\opsdb
-
--- 2. ضبط سياسات الاحتفاظ المتفق عليها مع مهدي
-set control (SHORTP_POLICY = 43200)
-set control (LONGP_POLICY = 525600)
-
--- 3. التأكد من تطبيق السياسات
-show control
-
--- 4. تنفيذ التنظيف الفعلي (ملفات trace الأقدم من 30 يوماً، وincident/alert الأقدم من سنة)
-purge -age 43200 -type TRACE
-purge -age 525600 -type INCIDENT
-purge -age 525600 -type ALERT
-
--- 5. الخروج من ADRCI
-exit
-
- * ملاحظة: حادث 192138 (ORA-221) بتاريخ 2026-04-29 لن يُحذف لأنه أقدم بحوالي 8 أشهر فقط (ضمن سياسة السنة الواحدة).
- * التحقق: افحص المساحة الحرة على القرص O: الآن؛ يفترض أن تلاحظ استرجاع مساحة كبيرة من ملفات trace.
-المرحلة 4: حذف الأرشيف المتراكم تدريجياً عبر RMAN
- * افحص نطاق الأرشيفات المطبّقة أولاً في SQL*Plus:
-   SELECT MIN(sequence#) AS min_seq, MAX(sequence#) AS max_seq,
+-- 5. Vue d'ensemble des archivelogs non supprimés et appliqués
+SELECT MIN(sequence#) AS min_seq, MAX(sequence#) AS max_seq,
        MIN(first_time) AS oldest_date, MAX(first_time) AS newest_date,
        COUNT(*) AS total_logs
 FROM v$archived_log
 WHERE deleted = 'NO' AND applied = 'YES';
 
- * افتح RMAN من موجه الأوامر (CMD):
-   rman target /
+-- 6. Contrôle de l'incarnation courante sur les 7 derniers jours
+SELECT MAX(sequence#) AS max_seq, MAX(first_time) AS newest_date
+FROM v$archived_log
+WHERE completion_time > SYSDATE - 7;
 
- * تحقق من سياسة الحذف (واضبطها إن لم تكن مفعّلة):
-   SHOW ARCHIVELOG DELETION POLICY;
+REM Espace libre sur les disques F: et O: (Windows)
+wmic logicaldisk where "DeviceID='F:' or DeviceID='O:'" get DeviceID,FreeSpace,Size
 
-   إذا لم تظهر APPLIED ON ALL STANDBY، شغّل:
-   CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;
+2.2 Constats clés avant modification
+ * Data Guard : aucune anomalie bloquante ; MRP0 en attente (WAIT_FOR_LOG) sur la séquence 1142 après application complète de 1141 (le décalage ponctuel était lié à la faible activité / absence de log switch).
+ * RMAN : CONFIGURE ARCHIVELOG DELETION POLICY TO NONE; # default.
+ * Preuves : captures d'écran et sorties de diagnostic versées dans CHG153620 suite à la demande de Mehdi.
+3. Modifications appliquées (Exécution sans arrêt de service)
+L'intervention a été réalisée à chaud (online), sans arrêter l'instance ni interrompre MRP0, après confirmation des snapshots des serveurs 110 et 610.
+3.1 Désactivation du traçage excessif (log_archive_trace)
+ALTER SYSTEM SET log_archive_trace = 0 SCOPE=BOTH;
+SHOW PARAMETER log_archive_trace;
 
- * نفّذ الحذف على دفعات تدريجية (من الأقدم إلى SYSDATE-7):
-   -- الدفعة 1: الأقدم من 60 يوماً (معاينة ثم حذف)
-LIST ARCHIVELOG UNTIL TIME 'SYSDATE-60';
-DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-60';
-
--- الدفعة 2: الأقدم من 30 يوماً
-DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-30';
-
--- الدفعة 3: الأقدم من 15 يوماً
-DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-15';
-
--- الدفعة الأخيرة: الوصول إلى الهدف (7 أيام)
-DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-7';
-
-   (إذا ظهر تحذير RMAN-08137، فهذا يعني أن السجل محمي لأنه لم يُطبّق بعد — لا تستخدم FORCE).
- * مزامنة فهرس RMAN بعد الانتهاء:
-   CROSSCHECK ARCHIVELOG ALL;
-DELETE NOPROMPT EXPIRED ARCHIVELOG ALL;
+ * Objectif : stopper immédiatement la création de fichiers de trace volumineux.
+3.2 Configuration et purge ADRCI
+adrci
+set home diag\rdbms\opsdbstdby\opsdb
+set control (SHORTP_POLICY = 43200)
+set control (LONGP_POLICY = 525600)
+show control
+purge -age 43200 -type TRACE
+purge -age 525600 -type INCIDENT
+purge -age 525600 -type ALERT
 exit
 
-المرحلة 5: التحقق النهائي وإغلاق التغيير (CHG153620)
- * في SQL*Plus على الـ Standby، تأكد أن كل شيء مستقر:
-   SELECT * FROM v$archive_gap;
-SELECT process, status, thread#, sequence#, block# FROM v$managed_standby;
-SELECT name, value, time_computed FROM v$dataguard_stats;
-SELECT name, ROUND(space_limit/1024/1024/1024, 2) AS limit_gb,
-       ROUND(space_used/1024/1024/1024, 2) AS used_gb
-FROM v$recovery_file_dest;
+ * Règle appliquée : 43200 minutes (30 jours) pour les traces courtes et 525600 minutes (365 jours) pour les incidents/alertes longues (préservant notamment l'incident 192138 / ORA-221 d'avril 2026).
+3.3 Sécurisation et purge progressive des archivelogs via RMAN
+-- 1. Activation de la politique de protection Data Guard
+CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;
+SHOW ARCHIVELOG DELETION POLICY;
 
-   (التقط صورة لهذه النتائج كمرجع "بعد التنفيذ").
- * افحص المساحة الحرة النهائية على القرص O:.
- * ارفع صور "بعد التنفيذ" داخل تذكرة CHG153620 وأرسل لمهدي تأكيداً بانتهاء التدخل بنجاح وكمية المساحة التي تم استرجاعها، مع التأكيد أن log_archive_trace = 0 وFLASHBACK_ON = NO وحالة Data Guard سليمة.
+-- 2. Purge échelonnée par ancienneté (sans option FORCE)
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-365';
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-180';
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-90';
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-60';
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-30';
+DELETE NOPROMPT ARCHIVELOG UNTIL TIME 'SYSDATE-7';
 
+-- 3. Synchronisation du catalogue de contrôle RMAN
+CROSSCHECK ARCHIVELOG ALL;
+DELETE NOPROMPT EXPIRED ARCHIVELOG ALL;
 
-××××××××××××××××××
-
-إليك نص الإيميل بالفرنسية جاهزاً للنسخ والإرسال:
-Objet : RE: Purge des répertoires de diagnostic Oracle (trace, incident, alert) – standby opsdb
-> Bonjour Mehdi,
-> Je vous confirme que l'intervention prévue dans le cadre du changement CHG153620 sur la base standby opsdbstdby a été menée à bien ce soir :
->  * Le paramètre log_archive_trace a été remis à 0 afin d'arrêter la génération excessive de traces.
->  * Les politiques de rétention ADRCI ont été configurées et la purge des fichiers de diagnostic a été effectuée.
->  * La politique de suppression RMAN (APPLIED ON ALL STANDBY) a été activée et la purge progressive des journaux d'archives (jusqu'à SYSDATE-7) a été réalisée.
-> Demain, je vous transmettrai et joindrai au change un rapport détaillé regroupant l'ensemble des modifications effectuées, l'espace récupéré ainsi que les différentes vérifications réalisées.
-> Cordialement,
-> Wayoud
-> 
-
-
-
-
+ * Note d'exploitation : la connexion RMAN a été effectuée sur OPSDBSTDBY ; lors des captures destinées au change ou aux échanges, il convient de masquer systématiquement les chaînes contenant des identifiants/mots de passe dans la barre de titre.
+4. Vérifications post-intervention
+Après la purge et la synchronisation RMAN, les contrôles suivants ont été rejoués pour valider la stabilité :
+ * Paramètres et diagnostics : confirmation de log_archive_trace = 0 et contrôle des politiques ADRCI (show control).
+ * Réplication Data Guard : vérification de l'absence de v$archive_gap, maintien de MRP0 actif et cohérence de v$dataguard_stats.
+ * Espace disque et FRA : comparaison avant/après sur F: et O: ainsi que sur v$recovery_file_dest, avec maintien de FLASHBACK_ON = NO tant que la marge de sécurité n'est pas consolidée.
+ * Catalogue RMAN : absence de journaux EXPIRED résiduels après CROSSCHECK.
+5. Bilan et apports (Ce que nous avons gagné)
+ * Stabilité disque restaurée : arrêt de la dérive sur F: et O: grâce à la coupure de log_archive_trace = 8191 et à la libération d'espace issue des traces et des anciens archivelogs.
+ * Sécurité Data Guard renforcée : passage de DELETION POLICY TO NONE à APPLIED ON ALL STANDBY, empêchant la suppression accidentelle d'un journal non encore appliqué.
+ * Hygiène opérationnelle pérenne : politiques ADRCI alignées (43200m / 525600m) pour l'entretien automatique des diagnostics, et méthode de purge par paliers documentée pour éviter les pics d'I/O.
+ * Traçabilité d'audit : dossier complet dans CHG153620 (captures avant/après, commandes de contrôle, dépendance aux snapshots 110 & 610).
+Actions de suivi recommandées
+ * Planifier une tâche récurrente (ex. Windows Task Scheduler) exécutant CROSSCHECK + purge RMAN COMPLETED BEFORE 'SYSDATE-7' sous contrôle de APPLIED ON ALL STANDBY.
+ * Surveiller l'évolution de F: et O: sur quelques cycles de log switch avant d'envisager toute réactivation de fonctionnalités consommatrices de FRA (ex. Flashback).
