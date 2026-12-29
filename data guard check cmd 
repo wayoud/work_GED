@@ -109,3 +109,18 @@ Après la purge et la synchronisation RMAN, les contrôles suivants ont été re
 Actions de suivi recommandées
  * Planifier une tâche récurrente (ex. Windows Task Scheduler) exécutant CROSSCHECK + purge RMAN COMPLETED BEFORE 'SYSDATE-7' sous contrôle de APPLIED ON ALL STANDBY.
  * Surveiller l'évolution de F: et O: sur quelques cycles de log switch avant d'envisager toute réactivation de fonctionnalités consommatrices de FRA (ex. Flashback).
+
+
+
+######################
+
+
+إليك صياغة الرد بالفرنسية جاهزة للنسخ والإرسال رداً على الإيميل (مع الإبقاء على Achour وFatima في النسخة Cc):
+Objet : RE: Purge des répertoires de diagnostic Oracle (trace, incident, alert) – standby opsdb
+> Bonjour Mehdi,
+> Pour faire suite à mon précédent message, je vous informe que la tâche d'intervention dans le change CHG153620 a été clôturée et que la documentation technique détaillée a été ajoutée en pièce jointe.
+> Cependant, une nouvelle tâche a été créée automatiquement pour la phase de review. Pourriez-vous s'il vous plaît évaluer la solution mise en place et procéder à la clôture du change CHG153620 ?
+> Cordialement,
+> Wayoud
+> 
+
